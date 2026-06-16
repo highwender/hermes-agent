@@ -1338,14 +1338,30 @@ class AIAgent:
         return False
 
     def _is_ollama_glm_backend(self) -> bool:
-        """Detect the narrow backend family affected by Ollama/GLM stop misreports."""
+        """Detect the narrow backend family affected by Ollama/GLM stop misreports.
+        
+        Only returns True for models served by a LOCAL Ollama instance (port 11434
+        or URL containing 'ollama'). Cloud-hosted GLM via proxy (e.g. Forge proxy
+        on localhost:8081 → ollama.com) does NOT suffer from the stop-reason bug
+        and should not be subjected to the truncation heuristic.
+        """
         model_lower = (self.model or "").lower()
         provider_lower = (self.provider or "").lower()
         if "glm" not in model_lower and provider_lower != "zai":
             return False
+        # Direct Ollama endpoint (local binary on port 11434, or URL with 'ollama')
         if "ollama" in self._base_url_lower or ":11434" in self._base_url_lower:
             return True
-        return bool(self.base_url and is_local_endpoint(self.base_url))
+        # Local endpoint that's NOT a standard Ollama port is likely a proxy
+        # to a cloud provider — cloud GLM doesn't have the stop-reason bug.
+        if self.base_url and is_local_endpoint(self.base_url):
+            # Exclude proxy endpoints that forward to cloud providers
+            _port_match = re.search(r":(\d+)", self.base_url)
+            _port = int(_port_match.group(1)) if _port_match else 0
+            if _port != 11434 and "ollama" not in self._base_url_lower:
+                return False  # Cloud proxy, not local Ollama
+            return True
+        return False
 
     def _should_treat_stop_as_truncated(
         self,
